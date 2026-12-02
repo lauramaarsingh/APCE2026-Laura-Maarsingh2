@@ -184,7 +184,7 @@ To arrive at the selection differential for the whole period, you average all th
 
 ```{r}
 
-## make the dataframe: seldif with the right variables. These are annual values. Select also for the right sex.
+## make the dataframe: seldif with the right variables. These are annual values so include the variable year. Select also for the right sex.
 ## Note that not all years have a fitness estimate (2025 and 2026 not yet)
 seldif <- data$fact_pfadult_id_year |>
   filter(sex == 2, !is.na(propblack), !is.na(recruits)) |>
@@ -199,7 +199,12 @@ seldif <- data$fact_pfadult_id_year |>
   )
 
 
+#Christiaan's version:
+
+
+
 ## Calculate and add the weighted mean and selection differential to the dataframe seldif
+# weighted mean means that only the mean of those that have recruitment is taken into account, and the mean is weighted by the number of recruits.
 seldif <- seldif |>
   mutate(
     weighted_mean   = sum_trait_fit / sum_fit,
