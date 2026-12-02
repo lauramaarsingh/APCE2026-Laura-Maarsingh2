@@ -155,7 +155,7 @@ paroff<-data$fact_pf_pedigree |>
 
 nrow(father_son)
 
-#Regress son on father
+#Regression son on father
 mod <- lm(son ~ father, data = father_son)
 summary(mod)
 #since a son has two parents, you have to calculate heritability as 2* slope of the regression
