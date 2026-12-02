@@ -22,7 +22,7 @@ source(here::here("scripts","01-setup.R"))
 This reads the flycatcher data from Drenthe from Google sheets
 
 ```{r}
-gsheets_auth()  # you can put: email="c.both@rug.nl"
+gsheets_auth(email="c.both@rug.nl")  # you can put: email="c.both@rug.nl"
 
 
 data<-read_gsdb("https://docs.google.com/spreadsheets/d/13Ol1Q9yaT4JMfscpIljjFuEjAi8FpHuAWygV4xXX6DI")
@@ -36,39 +36,140 @@ data$fact_biometry
 ```
 
 
-# Calculate the heritability for a trait. Here arrival date is done as the example.
-Connect data from the pedigree with that of the adult trait data, in the following steps
+# calculate repeatability of the trait propblack 
+
+Trait that should be studied: propblack
+sex: male (indicated in the table as '2')
+table: fact_pfadult_id_year  
+comparison: father-son (AS ADULTS)
+table_parents: fact_pf_adult_id_year
+table_offspring: fact_pf_adult_id_year
 
 ```{r}
-## make a data frame of average arrival date per individual over all years that this individual was breeding
-## include sex of the individual in that dataframe. Call it id_arrival
+#Trait that should be studied: propblack
+#sex: male (indicated in the table as '2')
+#table: fact_pfadult_id_year  
+#comparison: father-son (AS ADULTS)
+#table_parents: fact_pf_adult_id_year
+#table_offspring: fact_pf_adult_id_year
+
+#calculate the repeatability of the trait propblack 
+#Make model with Individual_ID as random effect.
+m1<- glmmTMB::glmmTMB(propblack ~ 1 + (1|individual_id), data = data$fact_pfadult_id_year)
+
+
+# calculating repeatability of clutch size based on m1
+# Extract variance components
+var_components <- as.data.frame(glmmTMB::VarCorr(m1)$cond)
+print(var_components)
+names(var_components)
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m1)$cond$individual_id[1, 1])
+
+# Residual variance
+var_residual <- sigma(m1)^2
+
+# Calculate repeatability
+R_m1 <- var_individual / (var_individual + var_residual)
+R_m1
+
+
+#Make one more model with including year also as random effect
+m2<- glmmTMB::glmmTMB(propblack ~ 1 + (1|individual_id) + (1|year), data = data$fact_pfadult_id_year)
+
+#Calculate adjusted repeatability
+var_components <- as.data.frame(glmmTMB::VarCorr(m2)$cond)
+print(var_components)
+names(var_components)
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m2)$cond$individual_id[1, 1])
+
+# Residual variance
+var_residual <- sigma(m2)^2
+
+# Calculate repeatability
+R_m2 <- var_individual / (var_individual + var_residual)
+R_m2
 
 
 
-## Make a dataframe in which you connect the average arrival date of
-## fathers and all their male offspring, by connecting this to the pedigree
-## use id_arrival as data file for arrival dates of individuals (both father and son)
-## that the dataframe data$fact_pf_pedigree as starting point
-## since in the pedrigree there are several individual_id's (child, father, mother), you should join with "left_join(id_arrival, join_by(child_id==individual_id))"
+#calculate sample size for the repeatability of the trait propblack, so basically how many individuals are in the dataset for which we have propblack values.
+sample_size<-data$fact_pfadult_id_year |>
+  filter(sex==2) |>
+  group_by(individual_id) |>
+  summarise(propblack=mean(propblack,na.rm=TRUE)) |>
+  nrow()
+
+sample_size
+```
+
+# Now we will calculate heritability of the trait propblack based on the parent-offspring regression, and selection differential based on the fitness measure of number of recruits. 
 
 
- 
-## The heritability can be calculated as the slope of the regression
-# of child phenotype to parent phenotype.
-# In case we use a single parent, the have to double the slope to come
-# to a value of heritability 
+Trait that should be studied: propblack
+sex: male (indicated in the table as '2')
+table: fact_pfadult_id_year  
+comparison: father-son (AS ADULTS)
+table_parents: fact_pf_adult_id_year
+table_offspring: fact_pf_adult_id_year
+
+• Make the avg trait value for an individual -> dataframe
+• Link offspring and parents in using left join
+• Make a regression of offspring value against parental value
+• Different approaches:
+– Mid parent and offspring as adult (only survivors)
+– Mid parent and offspring as fledgling
+– Farther – Son (all adults) --> this is the one I have to do for the exercise
+– Mother – Daughter (all adults)
+
+```{r}
+#avg trait value for an individual -> dataframe
+library(tidyverse)
+
+adults <- data$fact_pfadult_id_year
+ped    <- data$fact_pf_pedigree
+
+# Average propblack per bird (males only have a value)
+trait <- adults |>
+  filter(!is.na(propblack)) |>
+  group_by(individual_id) |>
+  summarise(propblack = mean(propblack))
+
+# Link sons to fathers
+father_son <- ped |>
+  left_join(trait, by = c("child_id" = "individual_id")) |>
+  rename(son = propblack) |>
+  left_join(trait, by = c("dad_id" = "individual_id")) |>
+  rename(father = propblack) |>
+  drop_na(son, father)
+
+#Christiaan's version (gives same value of course):
+paroff<-data$fact_pf_pedigree |>
+  left_join(trait, join_by(child_id==individual_id)) |>
+  rename(son=propblack) |>
+  left_join(trait, join_by(dad_id == individual_id)) |>
+  rename(father=propblack) |>
+  drop_na(son, father)
+
+nrow(father_son)
+
+#Regress son on father
+mod <- lm(son ~ father, data = father_son)
+summary(mod)
+#since a son has two parents, you have to calculate heritability as 2* slope of the regression
+heritability <- 2 * coef(mod)[["father"]]
+heritability
+
+#Plot
+ggplot(father_son, aes(father, son)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth(method = "lm") +
+  labs(x = "Father propblack", y = "Son propblack")
 
 
-
-
-
-
-````
-
-One potential problem with this heritability is that it is artificially high, because parents and offspring share more the same environment, than unrelated individuals
-This is e.g. the case because arrival date has been changing over the years, and hence fathers that bred in the early days, also had offspring from these early years
-We want to correct for this. I have this as an example that I will show in class.
-
+```
 
 # Selection differential
 Now we also want to calculate the selection differential on the same trait.
@@ -85,17 +186,51 @@ To arrive at the selection differential for the whole period, you average all th
 
 ## make the dataframe: seldif with the right variables. These are annual values. Select also for the right sex.
 ## Note that not all years have a fitness estimate (2025 and 2026 not yet)
-
+seldif <- data$fact_pfadult_id_year |>
+  filter(sex == 2, !is.na(propblack), !is.na(recruits)) |>
+  group_by(year) |>
+  summarise(
+    mean_trait    = mean(propblack),
+    sd_trait      = sd(propblack),
+    sum_trait_fit = sum(propblack * recruits),
+    sum_fit       = sum(recruits),
+    n             = n(),
+    .groups = "drop"
+  )
 
 
 ## Calculate and add the weighted mean and selection differential to the dataframe seldif
-
+seldif <- seldif |>
+  mutate(
+    weighted_mean   = sum_trait_fit / sum_fit,
+    seldifferential = (weighted_mean - mean_trait) / sd_trait
+  )
 
 
 ## Calculate the overall selection differential over all years by averaging the annual means
-
 mean(seldif$seldifferential, na.rm=TRUE)
 
+#for the selection differential based on adult survival, you can do the same as above, but now use the variable 'survival' instead of 'recruits' in the calculations.
+seldif <- data$fact_pfadult_id_year |>
+  filter(sex == 2, !is.na(propblack), !is.na(survival)) |>
+  group_by(year) |>
+  summarise(
+    mean_trait    = mean(propblack),
+    sd_trait      = sd(propblack),
+    sum_trait_fit = sum(propblack * survival),
+    sum_fit       = sum(survival),
+    n             = n(),
+    .groups = "drop"
+  )
 
+## Calculate and add the weighted mean and selection differential to the dataframe seldif
+seldif <- seldif |>
+  mutate(
+    weighted_mean   = sum_trait_fit / sum_fit,
+    seldifferential = (weighted_mean - mean_trait) / sd_trait
+  )
 
-````
+## Calculate the overall selection differential over all years by averaging the annual means
+mean(seldif$seldifferential, na.rm=TRUE)
+
+```
